@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -48,37 +49,125 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-// buildTableMarkdown builds a simple markdown-style table for Slack
-func buildTableMarkdown(raw MetabaseRawData) string {
-	if len(raw.Cols) == 0 {
+// buildVerticalDetails builds vertical key:value list from raw_data.
+// If there are multiple rows (<= 3), they are separated by a blank line.
+func buildVerticalDetails(raw MetabaseRawData) string {
+	if len(raw.Rows) == 0 || len(raw.Cols) == 0 {
 		return ""
 	}
 
 	var b strings.Builder
 
+	for rowIdx, row := range raw.Rows {
+		if len(raw.Rows) > 1 {
+			// Add row header if multiple rows
+			b.WriteString(fmt.Sprintf("*Row %d:*\n", rowIdx+1))
+		}
+
+		for i, col := range raw.Cols {
+			var val string
+			if i < len(row) && row[i] != nil {
+				switch v := row[i].(type) {
+				case float64:
+					// Format floats with 2 decimal places
+					val = strconv.FormatFloat(v, 'f', 2, 64)
+				default:
+					val = fmt.Sprintf("%v", v)
+				}
+			} else {
+				val = ""
+			}
+
+			b.WriteString("*")
+			b.WriteString(col)
+			b.WriteString(":* ")
+			b.WriteString(val)
+			b.WriteString("\n")
+		}
+
+		if rowIdx < len(raw.Rows)-1 {
+			b.WriteString("\n")
+		}
+	}
+
+	return b.String()
+}
+
+// buildAlignedTable builds a monospaced aligned table for Slack code block.
+func buildAlignedTable(raw MetabaseRawData) string {
+	if len(raw.Cols) == 0 || len(raw.Rows) == 0 {
+		return ""
+	}
+
+	colCount := len(raw.Cols)
+	widths := make([]int, colCount)
+
+	// Initialize with header lengths
+	for i, col := range raw.Cols {
+		widths[i] = len(col)
+	}
+
+	// Compute max width for each column (headers + rows)
+	for _, row := range raw.Rows {
+		for i := 0; i < colCount; i++ {
+			var val string
+			if i < len(row) && row[i] != nil {
+				switch v := row[i].(type) {
+				case float64:
+					val = strconv.FormatFloat(v, 'f', 2, 64)
+				default:
+					val = fmt.Sprintf("%v", v)
+				}
+			} else {
+				val = ""
+			}
+			if len(val) > widths[i] {
+				widths[i] = len(val)
+			}
+		}
+	}
+
+	var b strings.Builder
+
 	// Header row
-	b.WriteString(strings.Join(raw.Cols, " | "))
+	for i, col := range raw.Cols {
+		if i > 0 {
+			b.WriteString("  ") // gap between columns
+		}
+		b.WriteString(fmt.Sprintf("%-*s", widths[i], col))
+	}
 	b.WriteString("\n")
 
-	// Separator row (Slack does not require real markdown tables, but this looks nice in code block)
-	sep := make([]string, len(raw.Cols))
-	for i := range sep {
-		sep[i] = "---"
+	// Separator row
+	for i := range raw.Cols {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		b.WriteString(strings.Repeat("-", widths[i]))
 	}
-	b.WriteString(strings.Join(sep, " | "))
 	b.WriteString("\n")
 
 	// Data rows
 	for _, row := range raw.Rows {
-		values := make([]string, len(raw.Cols))
-		for i := range raw.Cols {
-			if i < len(row) && row[i] != nil {
-				values[i] = fmt.Sprintf("%v", row[i])
-			} else {
-				values[i] = ""
+		for i := 0; i < colCount; i++ {
+			if i > 0 {
+				b.WriteString("  ")
 			}
+
+			var val string
+			if i < len(row) && row[i] != nil {
+				switch v := row[i].(type) {
+				case float64:
+					val = strconv.FormatFloat(v, 'f', 2, 64)
+				default:
+					val = fmt.Sprintf("%v", v)
+				}
+			} else {
+				val = ""
+			}
+
+			b.WriteString(fmt.Sprintf("%-*s", widths[i], val))
 		}
-		b.WriteString(strings.Join(values, " | "))
 		b.WriteString("\n")
 	}
 
@@ -86,6 +175,10 @@ func buildTableMarkdown(raw MetabaseRawData) string {
 }
 
 // buildSlackPayload builds a Slack Incoming Webhook payload from Metabase payload
+// with smart formatting:
+// 0 rows  -> no raw_data block
+// 1–3 rows -> vertical key:value
+// 4+ rows -> aligned table in code block
 func buildSlackPayload(mp MetabasePayload) map[string]interface{} {
 	header := "Metabase alert"
 	if mp.Data.QuestionName != "" {
@@ -112,22 +205,33 @@ func buildSlackPayload(mp MetabasePayload) map[string]interface{} {
 
 	mainText := strings.Join(lines, "\n")
 
-	// Build table
-	table := buildTableMarkdown(mp.Data.RawData)
+	// Smart formatting of raw_data
+	var details string
+	rowCount := len(mp.Data.RawData.Rows)
+
+	if rowCount == 0 {
+		details = ""
+	} else if rowCount <= 3 {
+		details = buildVerticalDetails(mp.Data.RawData)
+	} else {
+		table := buildAlignedTable(mp.Data.RawData)
+		if table != "" {
+			details = "```" + table + "```"
+		}
+	}
 
 	var textBuilder strings.Builder
 	textBuilder.WriteString("*")
 	textBuilder.WriteString(header)
 	textBuilder.WriteString("*\n\n")
+
 	if mainText != "" {
 		textBuilder.WriteString(mainText)
 		textBuilder.WriteString("\n\n")
 	}
-	if table != "" {
-		// Put the table in a code block so Slack preserves formatting
-		textBuilder.WriteString("```")
-		textBuilder.WriteString(table)
-		textBuilder.WriteString("```")
+
+	if details != "" {
+		textBuilder.WriteString(details)
 	}
 
 	return map[string]interface{}{
@@ -161,7 +265,7 @@ func sendToSlack(slackPayload map[string]interface{}) error {
 	return nil
 }
 
-// newWebhookHandler returns http.HandlerFunc that logs request body and sends raw_data to Slack
+// newWebhookHandler returns http.HandlerFunc that logs request body and sends formatted data to Slack
 func newWebhookHandler(logFile *os.File) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -190,7 +294,7 @@ func newWebhookHandler(logFile *os.File) http.HandlerFunc {
 			return
 		}
 
-		// Build Slack message only from raw_data (plus немного мета-инфы сверху)
+		// Build Slack message
 		slackPayload := buildSlackPayload(mp)
 
 		// Send to Slack
