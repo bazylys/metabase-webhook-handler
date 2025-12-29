@@ -49,22 +49,31 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-// buildVerticalDetails builds vertical key:value list from raw_data.
-// If there are multiple rows (<= 3), they are separated by a blank line.
-func buildVerticalDetails(raw MetabaseRawData) string {
+// buildVerticalAligned builds an aligned vertical key:value "table" from raw_data.
+// It is intended for 1–3 rows and will be wrapped in a Slack code block.
+func buildVerticalAligned(raw MetabaseRawData) string {
 	if len(raw.Rows) == 0 || len(raw.Cols) == 0 {
 		return ""
+	}
+
+	// Find max key length
+	maxKeyLen := 0
+	for _, col := range raw.Cols {
+		if len(col) > maxKeyLen {
+			maxKeyLen = len(col)
+		}
 	}
 
 	var b strings.Builder
 
 	for rowIdx, row := range raw.Rows {
+		// If multiple rows, add a small header before each
 		if len(raw.Rows) > 1 {
-			// Add row header if multiple rows
-			b.WriteString(fmt.Sprintf("*Row %d:*\n", rowIdx+1))
+			b.WriteString(fmt.Sprintf("Row %d:\n", rowIdx+1))
 		}
 
 		for i, col := range raw.Cols {
+			// Format value
 			var val string
 			if i < len(row) && row[i] != nil {
 				switch v := row[i].(type) {
@@ -78,11 +87,9 @@ func buildVerticalDetails(raw MetabaseRawData) string {
 				val = ""
 			}
 
-			b.WriteString("*")
-			b.WriteString(col)
-			b.WriteString(":* ")
-			b.WriteString(val)
-			b.WriteString("\n")
+			// Aligned key + colon
+			// Example: "User     : 8719.00"
+			b.WriteString(fmt.Sprintf("%-*s : %s\n", maxKeyLen, col, val))
 		}
 
 		if rowIdx < len(raw.Rows)-1 {
@@ -177,8 +184,8 @@ func buildAlignedTable(raw MetabaseRawData) string {
 // buildSlackPayload builds a Slack Incoming Webhook payload from Metabase payload
 // with smart formatting:
 // 0 rows  -> no raw_data block
-// 1–3 rows -> vertical key:value
-// 4+ rows -> aligned table in code block
+// 1–3 rows -> vertical aligned key:value table in code block
+// 4+ rows -> horizontal aligned table in code block
 func buildSlackPayload(mp MetabasePayload) map[string]interface{} {
 	header := "Metabase alert"
 	if mp.Data.QuestionName != "" {
@@ -212,7 +219,10 @@ func buildSlackPayload(mp MetabasePayload) map[string]interface{} {
 	if rowCount == 0 {
 		details = ""
 	} else if rowCount <= 3 {
-		details = buildVerticalDetails(mp.Data.RawData)
+		vertical := buildVerticalAligned(mp.Data.RawData)
+		if vertical != "" {
+			details = "```" + vertical + "```"
+		}
 	} else {
 		table := buildAlignedTable(mp.Data.RawData)
 		if table != "" {
