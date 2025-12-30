@@ -301,12 +301,17 @@ func newWebhookHandler(logFile *os.File) http.HandlerFunc {
 
 		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+
+			_, _ = logFile.WriteString("\n\n--- NEW RESPONSE ---\n")
+			_, _ = logFile.WriteString("unauthorized\n")
 			return
 		}
 
 		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 		if subtle.ConstantTimeCompare([]byte(token), []byte(webhookToken)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			_, _ = logFile.WriteString("\n\n--- NEW RESPONSE ---\n")
+			_, _ = logFile.WriteString("unauthorized2\n")
 			return
 		}
 		// Log raw JSON to file
