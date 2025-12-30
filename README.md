@@ -16,12 +16,10 @@
 Create `.env` file (or set variables in container / secrets manager):
 
 ```env
-APP_PORT=8080
-APP_ENV=production
+PORT=3000 # Http port
 
 # Security
-WEBHOOK_TOKEN=your_secret_token   # validates incoming POST requests
+WEBHOOK_TOKEN=your_secret_token   # validates incoming metabase POST requests
 
-# Slack (optional)
+# Slack
 SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXXXX/YYYY/ZZZZ
-SLACK_CHANNEL=#alerts
