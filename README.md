@@ -7,7 +7,7 @@
 |-----------|---------|
 | Go        | 1.21+   |
 | Metabase  | Alerts Webhooks Enabled |
-| Slack (optional) | Webhook URL or bot token |
+| Slack     | Webhook URL or bot token |
 
 ---
 
