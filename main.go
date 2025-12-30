@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -291,10 +292,24 @@ func newWebhookHandler(logFile *os.File) http.HandlerFunc {
 			return
 		}
 
-		// Log raw JSON to file
 		_, _ = logFile.WriteString("\n\n--- NEW REQUEST ---\n")
 		_, _ = logFile.Write(body)
 		_, _ = logFile.WriteString("\n")
+
+		authHeader := r.Header.Get("Authorization")
+		webhookToken := os.Getenv("WEBHOOK_TOKEN")
+
+		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+
+		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+		if subtle.ConstantTimeCompare([]byte(token), []byte(webhookToken)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		// Log raw JSON to file
 
 		// Parse JSON into struct
 		var mp MetabasePayload
