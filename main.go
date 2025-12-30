@@ -293,6 +293,11 @@ func newWebhookHandler(logFile *os.File) http.HandlerFunc {
 		}
 
 		_, _ = logFile.WriteString("\n\n--- NEW REQUEST ---\n")
+		for name, values := range r.Header {
+			for _, v := range values {
+				_, _ = logFile.WriteString(fmt.Sprintf("%s: %s\n", name, v))
+			}
+		}
 		_, _ = logFile.Write(body)
 		_, _ = logFile.WriteString("\n")
 
